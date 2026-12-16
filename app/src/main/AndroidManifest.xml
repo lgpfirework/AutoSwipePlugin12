@@ -25,7 +25,7 @@
         <!-- 无障碍服务 -->
         <service
             android:name=".AutoSwipeService"
-            android:exported="false"
+            android:exported="true"
             android:label="视频自动切换服务"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>

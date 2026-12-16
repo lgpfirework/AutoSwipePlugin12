@@ -46,6 +46,8 @@ public class AutoSwipeService extends AccessibilityService {
     private final Random random = new Random();
     private Point screenSize = new Point();
     private android.os.Handler handler = new android.os.Handler();
+    private boolean swipeScheduled = false;
+    private long lastConfigLoad = 0;
 
     @Override
     public void onServiceConnected() {
@@ -98,6 +100,13 @@ public class AutoSwipeService extends AccessibilityService {
         if (eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
                 && eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             return;
+        }
+
+        // 定期重新加载配置，让界面上的修改无需重启服务即可生效
+        long now = System.currentTimeMillis();
+        if (now - lastConfigLoad > 1000) {
+            lastConfigLoad = now;
+            loadConfig();
         }
 
         // 检查是否在目标App中
@@ -183,6 +192,12 @@ public class AutoSwipeService extends AccessibilityService {
             return;
         }
 
+        // 已经有一次待执行的滑动，避免重复触发
+        if (swipeScheduled) {
+            return;
+        }
+        swipeScheduled = true;
+
         // 随机延迟，模拟人类反应
         long delay = triggerDelayMs + (long) (random.nextFloat() * RANDOM_DELAY_RANGE);
         handler.postDelayed(this::performSwipeUp, delay);
@@ -192,8 +207,15 @@ public class AutoSwipeService extends AccessibilityService {
      * 执行上滑手势，带防检测随机化。
      */
     private void performSwipeUp() {
+        swipeScheduled = false;
+
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
             Log.w(TAG, "API < 24，不支持 dispatchGesture");
+            return;
+        }
+
+        // 再次检查冷却（延迟期间可能已有其他滑动执行）
+        if (System.currentTimeMillis() - lastSwipeTime < cooldownMs) {
             return;
         }
 
@@ -224,6 +246,9 @@ public class AutoSwipeService extends AccessibilityService {
         GestureDescription gesture = new GestureDescription.Builder()
                 .addStroke(stroke)
                 .build();
+
+        // 手势发出即开始计时冷却，避免手势回调前再次触发
+        lastSwipeTime = System.currentTimeMillis();
 
         dispatchGesture(gesture, new GestureResultCallback() {
             @Override
