@@ -23,13 +23,26 @@ public class AutoSwipeService extends AccessibilityService {
 
     private static final String TAG = "AutoSwipe";
 
-    // 滑动参数默认值
-    private static final float DEFAULT_START_Y_RATIO = 0.75f;
-    private static final float DEFAULT_END_Y_RATIO = 0.25f;
+    // 滑动参数默认值（参考 AutoSwipeHelper：从屏幕下方 85% 滑到上方 15%）
+    private static final float DEFAULT_START_Y_RATIO = 0.85f;
+    private static final float DEFAULT_END_Y_RATIO = 0.15f;
     private static final float DEFAULT_CENTER_X_RATIO = 0.5f;
-    private static final long DEFAULT_SWIPE_DURATION = 300L;
+    private static final long DEFAULT_SWIPE_DURATION = 200L;
     private static final long DEFAULT_COOLDOWN_MS = 3000L;
     private static final long DEFAULT_TRIGGER_DELAY_MS = 800L;
+
+    // 广告标识文字（辅助判断当前是否在广告中）
+    private static final String[] AD_LABEL_PATTERNS = {
+            "广告", "推广", "赞助", "sponsored"
+    };
+
+    // 倒计时结束文字（需已处于广告中才生效）
+    private static final String[] COUNTDOWN_END_PATTERNS = {
+            "0s", "0秒", "即将播放", "播放中"
+    };
+
+    // 广告兜底时长：检测到广告标识后若一直没等到结束关键词，最多等这么久就直接上滑
+    private static final long AD_FALLBACK_DURATION_MS = 10000L;
 
     // 防检测：随机偏移范围
     private static final float RANDOM_X_OFFSET = 0.08f;
@@ -48,6 +61,9 @@ public class AutoSwipeService extends AccessibilityService {
     private android.os.Handler handler = new android.os.Handler();
     private boolean swipeScheduled = false;
     private long lastConfigLoad = 0;
+    private long adDetectedAt = 0;
+    private long lastAdSeenAt = 0;
+    private int swipeCount = 0;
 
     @Override
     public void onServiceConnected() {
@@ -71,24 +87,12 @@ public class AutoSwipeService extends AccessibilityService {
 
         // 如果关键词为空，使用默认值
         if (keywords.isEmpty()) {
-            keywords.add("请上滑切换视频");
-            keywords.add("上滑查看更多精彩");
-            keywords.add("上滑浏览更多");
-            keywords.add("继续上滑");
-            keywords.add("点击跳过");
-            keywords.add("跳过广告");
+            for (String k : ConfigStore.DEFAULT_KEYWORDS) keywords.add(k);
         }
 
-        // 如果目标App为空，默认全部生效
+        // 如果目标App为空，使用默认值
         if (targetPackages.isEmpty()) {
-            targetPackages.add("com.ss.android.ugc.aweme");      // 抖音
-            targetPackages.add("com.smile.gifmaker");             // 快手
-            targetPackages.add("com.tencent.weishi");             // 微视
-            targetPackages.add("com.ss.android.ugc.live");        // 抖音火山版
-            targetPackages.add("com.baidu.haokan");               // 好看视频
-            targetPackages.add("com.tencent.qqlive");             // 腾讯视频
-            targetPackages.add("com.youku.phone");                // 优酷
-            targetPackages.add("com.bilibili.app.in");            // B站
+            for (String p : ConfigStore.DEFAULT_PACKAGES) targetPackages.add(p);
         }
     }
 
@@ -96,9 +100,10 @@ public class AutoSwipeService extends AccessibilityService {
     public void onAccessibilityEvent(AccessibilityEvent event) {
         int eventType = event.getEventType();
 
-        // 只处理窗口内容变化和窗口状态变化
+        // 只处理窗口内容变化、窗口状态变化和文字变化
         if (eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-                && eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                && eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                && eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
             return;
         }
 
@@ -126,13 +131,50 @@ public class AutoSwipeService extends AccessibilityService {
             List<String> texts = new ArrayList<>();
             extractTexts(rootNode, texts);
 
-            // 关键词匹配
-            if (matchesKeyword(texts)) {
-                Log.i(TAG, "关键词匹配成功，准备执行上滑");
+            // 策略1：匹配到广告结束提示关键词，立即准备上滑
+            String matched = findMatchedKeyword(texts);
+            if (matched != null) {
+                adDetectedAt = 0;
+                Log.i(TAG, "关键词匹配成功: " + matched + "，准备执行上滑");
+                configStore.setDebugInfo(stamp() + " 匹配「" + matched + "」");
                 scheduleSwipe();
+            } else {
+                // 策略2：广告倒计时兜底（借鉴 AutoSwipeHelper）
+                checkAdFallback(texts);
             }
         } finally {
             rootNode.recycle();
+        }
+    }
+
+    /**
+     * 兜底策略：检测到广告标识后，如果出现倒计时结束文字或等待超过固定时长，
+     * 就直接执行上滑，不依赖精确的提示文案。
+     */
+    private void checkAdFallback(List<String> texts) {
+        long now = System.currentTimeMillis();
+        boolean adShowing = containsAny(texts, AD_LABEL_PATTERNS);
+        boolean countdownEnd = containsAny(texts, COUNTDOWN_END_PATTERNS);
+
+        if (adShowing) {
+            lastAdSeenAt = now;
+            if (adDetectedAt == 0) {
+                adDetectedAt = now;
+                Log.d(TAG, "检测到广告标识，开始计时");
+            }
+        }
+
+        if (adDetectedAt != 0) {
+            boolean timerElapsed = now - adDetectedAt >= AD_FALLBACK_DURATION_MS;
+            if (countdownEnd || timerElapsed) {
+                adDetectedAt = 0;
+                Log.i(TAG, "广告结束(兜底触发)，准备执行上滑");
+                configStore.setDebugInfo(stamp() + " 广告倒计时结束，兜底触发上滑");
+                scheduleSwipe();
+            } else if (!adShowing && now - lastAdSeenAt > 3000) {
+                // 广告已经消失，重置计时
+                adDetectedAt = 0;
+            }
         }
     }
 
@@ -165,19 +207,34 @@ public class AutoSwipeService extends AccessibilityService {
     }
 
     /**
-     * 检查提取的文字中是否包含任意关键词。
-     * 支持精确匹配和模糊匹配（文字包含关键词即命中）。
+     * 检查提取的文字中是否包含任意关键词，返回命中的关键词（未命中返回 null）。
      */
-    private boolean matchesKeyword(List<String> screenTexts) {
+    private String findMatchedKeyword(List<String> screenTexts) {
         for (String screenText : screenTexts) {
             for (String keyword : keywords) {
-                if (screenText.contains(keyword)) {
+                if (!keyword.isEmpty() && screenText.contains(keyword)) {
                     Log.d(TAG, "匹配到关键词: [" + keyword + "] 在文字: [" + screenText + "]");
+                    return keyword;
+                }
+            }
+        }
+        return null;
+    }
+
+    private boolean containsAny(List<String> screenTexts, String[] patterns) {
+        for (String screenText : screenTexts) {
+            for (String pattern : patterns) {
+                if (screenText.contains(pattern)) {
                     return true;
                 }
             }
         }
         return false;
+    }
+
+    private String stamp() {
+        return new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+                .format(new java.util.Date());
     }
 
     /**
@@ -229,7 +286,7 @@ public class AutoSwipeService extends AccessibilityService {
 
         // 随机化滑动时长
         long duration = swipeDuration + (long) ((random.nextFloat() - 0.5f) * 2 * RANDOM_DURATION_RANGE);
-        duration = Math.max(200, Math.min(500, duration));
+        duration = Math.max(150, Math.min(500, duration));
 
         // 构建手势路径（带微小曲线，模拟人类手指）
         Path path = new Path();
@@ -255,7 +312,9 @@ public class AutoSwipeService extends AccessibilityService {
             public void onCompleted(GestureDescription gestureDescription) {
                 super.onCompleted(gestureDescription);
                 lastSwipeTime = System.currentTimeMillis();
-                Log.i(TAG, "上滑手势执行完成");
+                swipeCount++;
+                Log.i(TAG, "上滑手势执行完成，累计 " + swipeCount + " 次");
+                configStore.setDebugInfo(stamp() + " 已执行上滑（第 " + swipeCount + " 次）");
             }
 
             @Override
@@ -275,6 +334,8 @@ public class AutoSwipeService extends AccessibilityService {
     public void onDestroy() {
         super.onDestroy();
         handler.removeCallbacksAndMessages(null);
+        adDetectedAt = 0;
+        swipeScheduled = false;
         Log.i(TAG, "AutoSwipeService destroyed");
     }
 

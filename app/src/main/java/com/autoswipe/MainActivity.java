@@ -1,10 +1,14 @@
 package com.autoswipe;
 
+import android.Manifest;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.TextUtils;
@@ -37,6 +41,8 @@ public class MainActivity extends AppCompatActivity {
     // 状态
     private TextView tvServiceStatus;
     private Button btnOpenAccessibility;
+    private Button btnIgnoreBattery;
+    private TextView tvDebugInfo;
 
     // 应用选择
     private LinearLayout layoutAppList;
@@ -62,6 +68,8 @@ public class MainActivity extends AppCompatActivity {
     // 预置视频应用列表
     private static final LinkedHashMap<String, String> PRESET_APPS = new LinkedHashMap<>();
     static {
+        PRESET_APPS.put("com.redfruit.drama", "红果短剧");
+        PRESET_APPS.put("com.phoenix.read", "红果短剧(备选)");
         PRESET_APPS.put("com.ss.android.ugc.aweme", "抖音");
         PRESET_APPS.put("com.smile.gifmaker", "快手");
         PRESET_APPS.put("com.tencent.weishi", "微视");
@@ -88,12 +96,22 @@ public class MainActivity extends AppCompatActivity {
         initKeywords();
         initParams();
         bindEvents();
+
+        // 启动前台保活服务，防止无障碍服务被系统杀死
+        KeepAliveService.start(this);
+
+        // Android 13+ 需要申请通知权限才能显示常驻通知
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 100);
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         updateServiceStatus();
+        tvDebugInfo.setText("最近记录：" + configStore.getDebugInfo());
     }
 
     // ==================== 初始化 ====================
@@ -101,6 +119,8 @@ public class MainActivity extends AppCompatActivity {
     private void initViews() {
         tvServiceStatus = findViewById(R.id.tv_service_status);
         btnOpenAccessibility = findViewById(R.id.btn_open_accessibility);
+        btnIgnoreBattery = findViewById(R.id.btn_ignore_battery);
+        tvDebugInfo = findViewById(R.id.tv_debug_info);
 
         layoutAppList = findViewById(R.id.layout_app_list);
         etCustomPackage = findViewById(R.id.et_custom_package);
@@ -314,6 +334,20 @@ public class MainActivity extends AppCompatActivity {
         btnOpenAccessibility.setOnClickListener(v -> {
             Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
             startActivity(intent);
+        });
+
+        // 忽略电池优化，防止系统杀后台导致服务失效
+        btnIgnoreBattery.setOnClickListener(v -> {
+            try {
+                Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + getPackageName()));
+                startActivity(intent);
+            } catch (Exception e) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                } catch (Exception ignored) {
+                }
+            }
         });
 
         // 添加自定义包名
