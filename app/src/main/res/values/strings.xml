@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">自动刷视频</string>
+    <string name="service_description">自动识别视频App中的广告结束提示（如"请上滑切换视频"），并自动执行上滑操作切换视频。无需Root，仅通过无障碍服务实现。</string>
+</resources>

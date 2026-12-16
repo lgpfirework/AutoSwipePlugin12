@@ -1,0 +1,40 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.autoswipe'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.autoswipe"
+        minSdk 24          // dispatchGesture 需要 API 24+
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+configurations.all {
+    // androidx.appcompat/core 传递依赖引入的新版 kotlin-stdlib 已合并 jdk7/jdk8 扩展，
+    // 与其他传递链拉入的旧版 kotlin-stdlib-jdk7/jdk8 产生重复类，这里统一排除旧模块。
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+    exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'androidx.core:core:1.12.0'
+}
